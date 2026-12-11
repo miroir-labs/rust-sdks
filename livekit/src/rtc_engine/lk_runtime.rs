@@ -19,6 +19,7 @@ use std::{
 
 use lazy_static::lazy_static;
 use libwebrtc::prelude::*;
+use libwebrtc::video_frame::EncodedVideoCodec;
 use parking_lot::Mutex;
 use thiserror::Error;
 
@@ -33,7 +34,25 @@ lazy_static! {
 struct LkRuntimeState {
     runtime: Weak<LkRuntime>,
     zero_playout_delay: bool,
-    passthrough_video_decoder: bool,
+    passthrough_video_codecs: Vec<EncodedVideoCodec>,
+}
+
+fn normalize_passthrough_codecs(codecs: &[EncodedVideoCodec]) -> Vec<EncodedVideoCodec> {
+    let mut normalized: Vec<EncodedVideoCodec> = Vec::with_capacity(codecs.len());
+    for &codec in codecs {
+        if !normalized.contains(&codec) {
+            normalized.push(codec);
+        }
+    }
+    normalized.sort_by_key(|codec| match codec {
+        EncodedVideoCodec::H264 => 0u8,
+        EncodedVideoCodec::H265 => 1,
+        EncodedVideoCodec::VP8 => 2,
+        EncodedVideoCodec::VP9 => 3,
+        EncodedVideoCodec::AV1 => 4,
+        _ => 255,
+    });
+    normalized
 }
 
 impl LkRuntimeState {
@@ -51,13 +70,17 @@ impl LkRuntimeState {
 
     fn enable_passthrough_video_decoder(
         &mut self,
-        active_runtime_passthrough_video_decoder: Option<bool>,
+        codecs: &[EncodedVideoCodec],
+        active_runtime_passthrough_codecs: Option<&[EncodedVideoCodec]>,
     ) -> Result<(), WebRtcRuntimeInitializedError> {
-        if active_runtime_passthrough_video_decoder == Some(false) {
-            return Err(WebRtcRuntimeInitializedError);
+        let normalized = normalize_passthrough_codecs(codecs);
+        if let Some(active) = active_runtime_passthrough_codecs {
+            if active != normalized.as_slice() {
+                return Err(WebRtcRuntimeInitializedError);
+            }
         }
 
-        self.passthrough_video_decoder = true;
+        self.passthrough_video_codecs = normalized;
         Ok(())
     }
 }
@@ -70,7 +93,7 @@ pub struct WebRtcRuntimeInitializedError;
 pub struct LkRuntime {
     pc_factory: PeerConnectionFactory,
     zero_playout_delay: bool,
-    passthrough_video_decoder: bool,
+    passthrough_video_codecs: Vec<EncodedVideoCodec>,
 }
 
 impl Debug for LkRuntime {
@@ -87,11 +110,15 @@ impl LkRuntime {
         state.enable_zero_playout_delay(active_runtime_zero_playout_delay)
     }
 
-    pub(crate) fn enable_passthrough_video_decoder() -> Result<(), WebRtcRuntimeInitializedError> {
+    pub(crate) fn enable_passthrough_video_decoder(
+        codecs: &[EncodedVideoCodec],
+    ) -> Result<(), WebRtcRuntimeInitializedError> {
         let mut state = LK_RUNTIME.lock();
-        let active_runtime_passthrough_video_decoder =
-            state.runtime.upgrade().map(|runtime| runtime.passthrough_video_decoder);
-        state.enable_passthrough_video_decoder(active_runtime_passthrough_video_decoder)
+        let active_runtime = state.runtime.upgrade();
+        let active_codecs = active_runtime
+            .as_ref()
+            .map(|runtime| runtime.passthrough_video_codecs.as_slice());
+        state.enable_passthrough_video_decoder(codecs, active_codecs)
     }
 
     pub fn instance() -> Arc<LkRuntime> {
@@ -101,7 +128,7 @@ impl LkRuntime {
         } else {
             log::debug!("LkRuntime::new()");
             let zero_playout_delay = state.zero_playout_delay;
-            let passthrough_video_decoder = state.passthrough_video_decoder;
+            let passthrough_video_codecs = state.passthrough_video_codecs.clone();
             // WARP (SPED + SNAP) is always enabled. SPED is the factory field
             // trial enabled here; SNAP is carried on the RtcConfiguration (set
             // in RtcSession). zero_playout_delay is independent and composed
@@ -111,12 +138,12 @@ impl LkRuntime {
             let pc_factory = PeerConnectionFactory::with_options(
                 zero_playout_delay,
                 true,
-                passthrough_video_decoder,
+                &passthrough_video_codecs,
             );
             #[cfg(target_arch = "wasm32")]
             let pc_factory = PeerConnectionFactory::default();
             let new_runtime =
-                Arc::new(Self { pc_factory, zero_playout_delay, passthrough_video_decoder });
+                Arc::new(Self { pc_factory, zero_playout_delay, passthrough_video_codecs });
             state.runtime = Arc::downgrade(&new_runtime);
             new_runtime
         }
@@ -374,18 +401,44 @@ mod tests {
 
     #[test]
     fn passthrough_video_decoder_follows_runtime_init_rules() {
+        use libwebrtc::video_frame::EncodedVideoCodec;
+
         let mut state = LkRuntimeState::default();
 
-        assert_eq!(state.enable_passthrough_video_decoder(None), Ok(()));
-        assert!(state.passthrough_video_decoder);
-        assert_eq!(state.enable_passthrough_video_decoder(Some(true)), Ok(()));
+        assert_eq!(
+            state.enable_passthrough_video_decoder(
+                &[EncodedVideoCodec::VP8, EncodedVideoCodec::H264, EncodedVideoCodec::H264],
+                None,
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            state.passthrough_video_codecs,
+            vec![EncodedVideoCodec::H264, EncodedVideoCodec::VP8]
+        );
+        // Order-independent repeat against matching active runtime succeeds.
+        assert_eq!(
+            state.enable_passthrough_video_decoder(
+                &[EncodedVideoCodec::H264, EncodedVideoCodec::VP8],
+                Some(&[EncodedVideoCodec::H264, EncodedVideoCodec::VP8]),
+            ),
+            Ok(())
+        );
+        // Changing the codec set against an active runtime fails.
+        assert_eq!(
+            state.enable_passthrough_video_decoder(
+                &[EncodedVideoCodec::H264],
+                Some(&[EncodedVideoCodec::H264, EncodedVideoCodec::VP8]),
+            ),
+            Err(WebRtcRuntimeInitializedError)
+        );
 
         let mut late_state = LkRuntimeState::default();
         assert_eq!(
-            late_state.enable_passthrough_video_decoder(Some(false)),
+            late_state.enable_passthrough_video_decoder(&[EncodedVideoCodec::H264], Some(&[])),
             Err(WebRtcRuntimeInitializedError)
         );
-        assert!(!late_state.passthrough_video_decoder);
+        assert!(late_state.passthrough_video_codecs.is_empty());
     }
 }
 

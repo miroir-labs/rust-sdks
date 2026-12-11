@@ -16,14 +16,18 @@
 
 #pragma once
 
+#include <vector>
+
 #include "api/video_codecs/video_decoder.h"
 #include "api/video_codecs/video_decoder_factory.h"
 #include "absl/strings/match.h"
+#include "livekit/encoded_video_frame_buffer.h"
 
 namespace livekit_ffi {
 class VideoDecoderFactory : public webrtc::VideoDecoderFactory {
  public:
-  explicit VideoDecoderFactory(bool passthrough_video_decoder = false);
+  explicit VideoDecoderFactory(
+      std::vector<livekit::EncodedVideoCodec> passthrough_video_codecs = {});
 
   std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override;
 
