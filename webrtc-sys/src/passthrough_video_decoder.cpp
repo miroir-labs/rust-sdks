@@ -33,7 +33,6 @@
 #include "api/video_codecs/video_decoder.h"
 #include "livekit/encoded_video_frame_buffer.h"
 #include "media/base/media_constants.h"
-#include "modules/video_coding/codecs/vp9/include/vp9.h"
 #include "modules/video_coding/include/video_error_codes.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/time_utils.h"
@@ -59,12 +58,6 @@ using webrtc::VideoFrameType;
 std::optional<EncodedVideoCodec> CodecFromFormat(const SdpVideoFormat& format) {
   if (absl::EqualsIgnoreCase(format.name, webrtc::kH264CodecName)) {
     return EncodedVideoCodec::kH264;
-  }
-  if (absl::EqualsIgnoreCase(format.name, webrtc::kVp8CodecName)) {
-    return EncodedVideoCodec::kVP8;
-  }
-  if (absl::EqualsIgnoreCase(format.name, webrtc::kVp9CodecName)) {
-    return EncodedVideoCodec::kVP9;
   }
   return std::nullopt;
 }
@@ -192,10 +185,6 @@ PassthroughVideoDecoderFactory::PassthroughVideoDecoderFactory() {
     supported_formats_.push_back(MakeH264Format(profile, "1"));
     supported_formats_.push_back(MakeH264Format(profile, "0"));
   }
-  supported_formats_.push_back(SdpVideoFormat(webrtc::kVp8CodecName));
-  for (const SdpVideoFormat& format : webrtc::SupportedVP9DecoderCodecs()) {
-    supported_formats_.push_back(format);
-  }
 }
 
 std::vector<SdpVideoFormat>
@@ -208,10 +197,8 @@ PassthroughVideoDecoderFactory::QueryCodecSupport(
     const SdpVideoFormat& format,
     bool reference_scaling) const {
   auto codec = CodecFromFormat(format);
-  if (!codec.has_value() || !format.IsCodecInList(supported_formats_)) {
-    return {/*is_supported=*/false, /*is_power_efficient=*/false};
-  }
-  if (reference_scaling && *codec != EncodedVideoCodec::kVP9) {
+  if (reference_scaling || !codec.has_value() ||
+      !format.IsCodecInList(supported_formats_)) {
     return {/*is_supported=*/false, /*is_power_efficient=*/false};
   }
   return {/*is_supported=*/true, /*is_power_efficient=*/true};

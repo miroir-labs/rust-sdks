@@ -144,8 +144,8 @@ mod tests {
         let caps = factory.get_rtp_receiver_capabilities(crate::MediaType::Video);
         let mimes: Vec<String> = caps.codecs.iter().map(|c| c.mime_type.to_lowercase()).collect();
         assert!(mimes.iter().any(|m| m == "video/h264"), "missing H264 in {mimes:?}");
-        assert!(mimes.iter().any(|m| m == "video/vp8"), "missing VP8 in {mimes:?}");
-        assert!(mimes.iter().any(|m| m == "video/vp9"), "missing VP9 in {mimes:?}");
+        assert!(!mimes.iter().any(|m| m == "video/vp8"), "unexpected VP8 in {mimes:?}");
+        assert!(!mimes.iter().any(|m| m == "video/vp9"), "unexpected VP9 in {mimes:?}");
         assert!(!mimes.iter().any(|m| m == "video/av1"), "unexpected AV1 in {mimes:?}");
     }
 }
