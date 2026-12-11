@@ -2271,72 +2271,78 @@ impl SessionInner {
             send_encodings: encodings,
         };
 
-        let transceiver =
-            publisher_pc.peer_connection().add_transceiver(track.rtc_track(), init)?;
+        publisher_pc
+            .with_negotiation_lock(|pc| {
+                let transceiver = pc.add_transceiver(track.rtc_track(), init)?;
 
-        if track.kind() == TrackKind::Video {
-            transceiver.sender().set_video_encoder_backend(options.video_encoder);
+                if track.kind() == TrackKind::Video {
+                    transceiver.sender().set_video_encoder_backend(options.video_encoder);
 
-            // LocalParticipant already settled on a codec this sender can
-            // produce. Offer only that codec, and never fall back to an empty
-            // preference list: libwebrtc would then offer every codec the
-            // encoder factory lists, including pass-through-only codecs a raw
-            // sender cannot encode.
-            let lk_runtime = LkRuntime::instance();
-            let pc_factory = lk_runtime.pc_factory();
-            let producible = pc_factory
-                .video_encoder_codecs(crate::options::codec_source_backend(options.video_encoder));
-            let is_producible = |mime_type: &str| {
-                producible.iter().any(|codec| mime_type == format!("video/{}", codec.as_str()))
-            };
-            let requested_mime_type = format!("video/{}", options.video_codec.as_str());
+                    // LocalParticipant already settled on a codec this sender can
+                    // produce. Offer only that codec, and never fall back to an empty
+                    // preference list: libwebrtc would then offer every codec the
+                    // encoder factory lists, including pass-through-only codecs a raw
+                    // sender cannot encode.
+                    let lk_runtime = LkRuntime::instance();
+                    let pc_factory = lk_runtime.pc_factory();
+                    let producible = pc_factory.video_encoder_codecs(
+                        crate::options::codec_source_backend(options.video_encoder),
+                    );
+                    let is_producible = |mime_type: &str| {
+                        producible
+                            .iter()
+                            .any(|codec| mime_type == format!("video/{}", codec.as_str()))
+                    };
+                    let requested_mime_type = format!("video/{}", options.video_codec.as_str());
 
-            let mut matched = Vec::new();
-            let mut partial_matched = Vec::new();
-            let mut producible_codecs = Vec::new();
-            let mut retained_codecs = Vec::new();
+                    let mut matched = Vec::new();
+                    let mut partial_matched = Vec::new();
+                    let mut producible_codecs = Vec::new();
+                    let mut retained_codecs = Vec::new();
 
-            for codec in pc_factory.get_rtp_sender_capabilities(MediaType::Video).codecs {
-                let mime_type = codec.mime_type.to_lowercase();
-                if mime_type == requested_mime_type {
-                    if let Some(sdp_fmtp_line) = codec.sdp_fmtp_line.as_ref() {
-                        // for h264 codecs that have sdpFmtpLine available, use only if the
-                        // profile-level-id is 42e01f for cross-browser compatibility
-                        if sdp_fmtp_line.contains("profile-level-id=42e01f") {
-                            matched.push(codec);
-                            continue;
+                    for codec in pc_factory.get_rtp_sender_capabilities(MediaType::Video).codecs {
+                        let mime_type = codec.mime_type.to_lowercase();
+                        if mime_type == requested_mime_type {
+                            if let Some(sdp_fmtp_line) = codec.sdp_fmtp_line.as_ref() {
+                                // for h264 codecs that have sdpFmtpLine available, use only if the
+                                // profile-level-id is 42e01f for cross-browser compatibility
+                                if sdp_fmtp_line.contains("profile-level-id=42e01f") {
+                                    matched.push(codec);
+                                    continue;
+                                }
+                            }
+                            partial_matched.push(codec);
+                        } else if is_retained_auxiliary_codec(&mime_type, is_simulcast) {
+                            retained_codecs.push(codec);
+                        } else if is_producible(&mime_type) {
+                            producible_codecs.push(codec);
                         }
                     }
-                    partial_matched.push(codec);
-                } else if is_retained_auxiliary_codec(&mime_type, is_simulcast) {
-                    retained_codecs.push(codec);
-                } else if is_producible(&mime_type) {
-                    producible_codecs.push(codec);
+
+                    matched.append(&mut partial_matched);
+                    if matched.is_empty() {
+                        log::warn!(
+                            "no sender capability for {requested_mime_type}; offering the codecs this sender can produce"
+                        );
+                        matched = producible_codecs;
+                    }
+
+                    // libwebrtc's codec preference matching drops any codec missing
+                    // from the list and never re-adds flexfec. Retain rtx and, for
+                    // single-layer senders, flexfec-03 so retransmissions and FEC
+                    // negotiate. How much FEC is sent is set per track through
+                    // RtpParameters::fec_protection.
+                    matched.append(&mut retained_codecs);
+
+                    transceiver.set_codec_preferences(matched)?;
                 }
-            }
 
-            matched.append(&mut partial_matched);
-            if matched.is_empty() {
-                log::warn!(
-                    "no sender capability for {requested_mime_type}; offering the codecs this sender can produce"
-                );
-                matched = producible_codecs;
-            }
+                // Before the transceiver can be negotiated, so no frame is sent without these settings.
+                configure_sender(track, options, &transceiver.sender());
 
-            // libwebrtc's codec preference matching drops any codec missing
-            // from the list and never re-adds flexfec. Retain rtx and, for
-            // single-layer senders, flexfec-03 so retransmissions and FEC
-            // negotiate. How much FEC is sent is set per track through
-            // RtpParameters::fec_protection.
-            matched.append(&mut retained_codecs);
-
-            transceiver.set_codec_preferences(matched)?;
-        }
-
-        // Before the transceiver can be negotiated, so no frame is sent without these settings.
-        configure_sender(track, options, &transceiver.sender());
-
-        Ok(transceiver)
+                Ok(transceiver)
+            })
+            .await
     }
 
     /// Called when the SignalClient or one of the PeerConnection has lost the connection
