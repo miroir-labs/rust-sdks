@@ -16,6 +16,7 @@
 
 #include "livekit/encoded_video_frame_buffer.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "api/video/i420_buffer.h"
@@ -43,14 +44,19 @@ EncodedVideoFrameBuffer::EncodedVideoFrameBuffer(
     int height,
     EncodedVideoCodec codec,
     EncodedFrameType frame_type,
-    webrtc::scoped_refptr<webrtc::EncodedImageBuffer> payload,
+    webrtc::scoped_refptr<webrtc::EncodedImageBufferInterface> payload,
     std::shared_ptr<std::atomic<bool>> keyframe_request_flag,
-    std::shared_ptr<EncodedRateControlState> rate_control_state)
+    std::shared_ptr<EncodedRateControlState> rate_control_state,
+    std::optional<size_t> payload_size)
     : width_(width),
       height_(height),
       codec_(codec),
       frame_type_(frame_type),
       payload_(std::move(payload)),
+      payload_size_(
+          payload_ ? std::min(payload_size.value_or(payload_->size()),
+                              payload_->size())
+                   : 0),
       keyframe_request_flag_(std::move(keyframe_request_flag)),
       rate_control_state_(std::move(rate_control_state)) {}
 
@@ -78,7 +84,7 @@ EncodedVideoFrameBuffer::ToI420() {
                            "encoded access unit; returning black frames";
   }
   webrtc::scoped_refptr<webrtc::I420Buffer> buffer =
-      webrtc::I420Buffer::Create(width_, height_);
+      webrtc::I420Buffer::Create(std::max(width_, 1), std::max(height_, 1));
   webrtc::I420Buffer::SetBlack(buffer.get());
   return buffer;
 }

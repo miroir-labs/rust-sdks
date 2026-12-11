@@ -50,7 +50,8 @@ class PeerConnectionFactory {
                         bool zero_playout_delay);
   PeerConnectionFactory(std::shared_ptr<RtcRuntime> rtc_runtime,
                         bool zero_playout_delay,
-                        bool enable_warp);
+                        bool enable_warp,
+                        bool passthrough_video_decoder = false);
   ~PeerConnectionFactory();
 
   std::shared_ptr<PeerConnection> create_peer_connection(
@@ -103,5 +104,6 @@ std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_zero_playout_delay();
 std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_options(bool zero_playout_delay,
-                                            bool enable_warp);
+                                            bool enable_warp,
+                                            bool passthrough_video_decoder);
 }  // namespace livekit_ffi

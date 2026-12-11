@@ -33,6 +33,7 @@ lazy_static! {
 struct LkRuntimeState {
     runtime: Weak<LkRuntime>,
     zero_playout_delay: bool,
+    passthrough_video_decoder: bool,
 }
 
 impl LkRuntimeState {
@@ -47,16 +48,29 @@ impl LkRuntimeState {
         self.zero_playout_delay = true;
         Ok(())
     }
+
+    fn enable_passthrough_video_decoder(
+        &mut self,
+        active_runtime_passthrough_video_decoder: Option<bool>,
+    ) -> Result<(), WebRtcRuntimeInitializedError> {
+        if active_runtime_passthrough_video_decoder == Some(false) {
+            return Err(WebRtcRuntimeInitializedError);
+        }
+
+        self.passthrough_video_decoder = true;
+        Ok(())
+    }
 }
 
-/// Returned when zero playout delay is requested after the default WebRTC runtime is active.
+/// Returned when a WebRTC runtime option is requested after the runtime is active without it.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
-#[error("the WebRTC runtime is already initialized without zero playout delay")]
+#[error("the WebRTC runtime is already initialized with incompatible options")]
 pub struct WebRtcRuntimeInitializedError;
 
 pub struct LkRuntime {
     pc_factory: PeerConnectionFactory,
     zero_playout_delay: bool,
+    passthrough_video_decoder: bool,
 }
 
 impl Debug for LkRuntime {
@@ -73,6 +87,13 @@ impl LkRuntime {
         state.enable_zero_playout_delay(active_runtime_zero_playout_delay)
     }
 
+    pub(crate) fn enable_passthrough_video_decoder() -> Result<(), WebRtcRuntimeInitializedError> {
+        let mut state = LK_RUNTIME.lock();
+        let active_runtime_passthrough_video_decoder =
+            state.runtime.upgrade().map(|runtime| runtime.passthrough_video_decoder);
+        state.enable_passthrough_video_decoder(active_runtime_passthrough_video_decoder)
+    }
+
     pub fn instance() -> Arc<LkRuntime> {
         let mut state = LK_RUNTIME.lock();
         if let Some(lk_runtime) = state.runtime.upgrade() {
@@ -80,16 +101,22 @@ impl LkRuntime {
         } else {
             log::debug!("LkRuntime::new()");
             let zero_playout_delay = state.zero_playout_delay;
+            let passthrough_video_decoder = state.passthrough_video_decoder;
             // WARP (SPED + SNAP) is always enabled. SPED is the factory field
             // trial enabled here; SNAP is carried on the RtcConfiguration (set
             // in RtcSession). zero_playout_delay is independent and composed
             // alongside WARP. Whether WARP actually engages is negotiated with
             // the server — it degrades to plain DTLS/SCTP if the peer opts out.
             #[cfg(not(target_arch = "wasm32"))]
-            let pc_factory = PeerConnectionFactory::with_options(zero_playout_delay, true);
+            let pc_factory = PeerConnectionFactory::with_options(
+                zero_playout_delay,
+                true,
+                passthrough_video_decoder,
+            );
             #[cfg(target_arch = "wasm32")]
             let pc_factory = PeerConnectionFactory::default();
-            let new_runtime = Arc::new(Self { pc_factory, zero_playout_delay });
+            let new_runtime =
+                Arc::new(Self { pc_factory, zero_playout_delay, passthrough_video_decoder });
             state.runtime = Arc::downgrade(&new_runtime);
             new_runtime
         }
@@ -343,6 +370,22 @@ mod tests {
             Err(WebRtcRuntimeInitializedError)
         );
         assert!(!state.zero_playout_delay);
+    }
+
+    #[test]
+    fn passthrough_video_decoder_follows_runtime_init_rules() {
+        let mut state = LkRuntimeState::default();
+
+        assert_eq!(state.enable_passthrough_video_decoder(None), Ok(()));
+        assert!(state.passthrough_video_decoder);
+        assert_eq!(state.enable_passthrough_video_decoder(Some(true)), Ok(()));
+
+        let mut late_state = LkRuntimeState::default();
+        assert_eq!(
+            late_state.enable_passthrough_video_decoder(Some(false)),
+            Err(WebRtcRuntimeInitializedError)
+        );
+        assert!(!late_state.passthrough_video_decoder);
     }
 }
 
