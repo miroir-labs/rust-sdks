@@ -45,6 +45,12 @@ impl RtcVideoTrack {
     pub fn packet_trailer_handler(&self) -> Option<PacketTrailerHandler> {
         self.handle.packet_trailer_handler()
     }
+
+    /// Request a keyframe (RTCP PLI) from the remote sender for this track.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn request_keyframe(&self) {
+        self.handle.request_keyframe();
+    }
 }
 
 impl Debug for RtcVideoTrack {

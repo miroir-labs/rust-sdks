@@ -53,4 +53,8 @@ impl RtcVideoTrack {
     pub fn packet_trailer_handler(&self) -> Option<PacketTrailerHandler> {
         self.packet_trailer_handler.lock().clone()
     }
+
+    pub fn request_keyframe(&self) {
+        self.sys_handle.request_keyframe();
+    }
 }

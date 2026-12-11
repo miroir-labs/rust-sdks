@@ -133,6 +133,11 @@ impl RemoteVideoTrack {
         true
     }
 
+    /// Request a keyframe (RTCP PLI) from the remote sender for this track.
+    pub fn request_keyframe(&self) {
+        self.rtc_track().request_keyframe();
+    }
+
     /// Returns a clone of the packet trailer handler, if one has been set.
     pub(crate) fn packet_trailer_handler(&self) -> Option<PacketTrailerHandler> {
         self.rtc_track().packet_trailer_handler()

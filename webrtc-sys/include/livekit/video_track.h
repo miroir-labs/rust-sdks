@@ -57,6 +57,7 @@ class VideoTrack : public MediaStreamTrack {
   bool should_receive() const;
   ContentHint content_hint() const;
   void set_content_hint(ContentHint hint) const;
+  void request_keyframe() const;
 
  private:
   webrtc::VideoTrackInterface* track() const {
