@@ -2060,46 +2060,49 @@ impl SessionInner {
             send_encodings: encodings,
         };
 
-        let transceiver =
-            self.publisher_pc.peer_connection().add_transceiver(track.rtc_track(), init)?;
+        self.publisher_pc
+            .with_negotiation_lock(|pc| {
+                let transceiver = pc.add_transceiver(track.rtc_track(), init)?;
 
-        if track.kind() == TrackKind::Video {
-            transceiver.sender().set_video_encoder_backend(options.video_encoder);
+                if track.kind() == TrackKind::Video {
+                    transceiver.sender().set_video_encoder_backend(options.video_encoder);
 
-            let capabilities = LkRuntime::instance().pc_factory().get_rtp_sender_capabilities(
-                match track.kind() {
-                    TrackKind::Video => MediaType::Video,
-                    TrackKind::Audio => MediaType::Audio,
-                },
-            );
+                    let capabilities = LkRuntime::instance()
+                        .pc_factory()
+                        .get_rtp_sender_capabilities(match track.kind() {
+                            TrackKind::Video => MediaType::Video,
+                            TrackKind::Audio => MediaType::Audio,
+                        });
 
-            let mut matched = Vec::new();
-            let mut partial_matched = Vec::new();
-            let mut unmatched = Vec::new();
+                    let mut matched = Vec::new();
+                    let mut partial_matched = Vec::new();
+                    let mut unmatched = Vec::new();
 
-            for codec in capabilities.codecs {
-                let mime_type = codec.mime_type.to_lowercase();
-                if mime_type == format!("video/{}", options.video_codec.as_str()) {
-                    if let Some(sdp_fmtp_line) = codec.sdp_fmtp_line.as_ref() {
-                        // for h264 codecs that have sdpFmtpLine available, use only if the
-                        // profile-level-id is 42e01f for cross-browser compatibility
-                        if sdp_fmtp_line.contains("profile-level-id=42e01f") {
-                            matched.push(codec);
-                            continue;
+                    for codec in capabilities.codecs {
+                        let mime_type = codec.mime_type.to_lowercase();
+                        if mime_type == format!("video/{}", options.video_codec.as_str()) {
+                            if let Some(sdp_fmtp_line) = codec.sdp_fmtp_line.as_ref() {
+                                // for h264 codecs that have sdpFmtpLine available, use only if the
+                                // profile-level-id is 42e01f for cross-browser compatibility
+                                if sdp_fmtp_line.contains("profile-level-id=42e01f") {
+                                    matched.push(codec);
+                                    continue;
+                                }
+                            }
+                            partial_matched.push(codec);
+                        } else {
+                            unmatched.push(codec);
                         }
                     }
-                    partial_matched.push(codec);
-                } else {
-                    unmatched.push(codec);
+
+                    matched.append(&mut partial_matched);
+
+                    transceiver.set_codec_preferences(matched)?;
                 }
-            }
 
-            matched.append(&mut partial_matched);
-
-            transceiver.set_codec_preferences(matched)?;
-        }
-
-        Ok(transceiver)
+                Ok(transceiver)
+            })
+            .await
     }
 
     /// Called when the SignalClient or one of the PeerConnection has lost the connection

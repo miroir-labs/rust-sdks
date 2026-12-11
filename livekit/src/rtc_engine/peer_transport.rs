@@ -263,6 +263,14 @@ impl PeerTransport {
         inner.max_send_bitrate_is_screen_share = is_screen_share;
     }
 
+    /// Runs `f` while holding the negotiation lock so an in-flight or newly triggered
+    /// `create_and_send_offer` cannot observe a transceiver before its encoder backend and codec
+    /// preferences have been applied.
+    pub async fn with_negotiation_lock<T>(&self, f: impl FnOnce(&PeerConnection) -> T) -> T {
+        let _inner = self.inner.lock().await;
+        f(&self.peer_connection)
+    }
+
     /// Maximum x-google-start-bitrate (kbps).
     /// 1 Mbps is a reasonable ceiling that prevents BWE from starting too aggressively.
     const MAX_START_BITRATE_KBPS: u32 = 1000;
