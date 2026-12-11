@@ -22,6 +22,8 @@
 #include "api/task_queue/task_queue_factory.h"
 #include "livekit/adm_proxy.h"
 #include "livekit/audio_device_controller.h"
+#include "livekit/encoded_video_frame_buffer.h"
+#include "livekit/video_frame_buffer.h"
 #include "media_stream.h"
 #include "rtp_parameters.h"
 #include "rust/cxx.h"
@@ -47,10 +49,11 @@ class PeerConnectionFactory {
   explicit PeerConnectionFactory(std::shared_ptr<RtcRuntime> rtc_runtime);
   PeerConnectionFactory(std::shared_ptr<RtcRuntime> rtc_runtime,
                         bool zero_playout_delay);
-  PeerConnectionFactory(std::shared_ptr<RtcRuntime> rtc_runtime,
-                        bool zero_playout_delay,
-                        bool enable_warp,
-                        bool passthrough_video_decoder = false);
+  PeerConnectionFactory(
+      std::shared_ptr<RtcRuntime> rtc_runtime,
+      bool zero_playout_delay,
+      bool enable_warp,
+      std::vector<livekit::EncodedVideoCodec> passthrough_video_codecs = {});
   ~PeerConnectionFactory();
 
   std::shared_ptr<PeerConnection> create_peer_connection(
@@ -94,7 +97,8 @@ std::shared_ptr<PeerConnectionFactory> create_peer_connection_factory();
 std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_zero_playout_delay();
 std::shared_ptr<PeerConnectionFactory>
-create_peer_connection_factory_with_options(bool zero_playout_delay,
-                                            bool enable_warp,
-                                            bool passthrough_video_decoder);
+create_peer_connection_factory_with_options(
+    bool zero_playout_delay,
+    bool enable_warp,
+    rust::Slice<const EncodedVideoCodec> passthrough_video_codecs);
 }  // namespace livekit_ffi

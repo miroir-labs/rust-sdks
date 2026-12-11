@@ -92,18 +92,20 @@ impl PeerConnectionFactory {
 
     /// Creates a native peer connection factory with the given runtime options.
     /// `zero_playout_delay`, `enable_warp` (SPED + SNAP), and
-    /// `passthrough_video_decoder` are independent and may be combined.
+    /// `passthrough_video_codecs` (empty = default platform/software decoders,
+    /// non-empty = passthrough decoder advertising only those codecs) are
+    /// independent and may be combined.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_options(
         zero_playout_delay: bool,
         enable_warp: bool,
-        passthrough_video_decoder: bool,
+        passthrough_video_codecs: &[crate::video_frame::EncodedVideoCodec],
     ) -> Self {
         Self {
             handle: imp_pcf::PeerConnectionFactory::with_options(
                 zero_playout_delay,
                 enable_warp,
-                passthrough_video_decoder,
+                passthrough_video_codecs,
             ),
         }
     }
@@ -140,11 +142,27 @@ mod tests {
 
     #[test]
     fn passthrough_video_decoder_factory_advertises_expected_codecs() {
-        let factory = PeerConnectionFactory::with_options(false, false, true);
-        let caps = factory.get_rtp_receiver_capabilities(crate::MediaType::Video);
+        use crate::video_frame::EncodedVideoCodec;
+
+        let h264_only =
+            PeerConnectionFactory::with_options(false, false, &[EncodedVideoCodec::H264]);
+        let caps = h264_only.get_rtp_receiver_capabilities(crate::MediaType::Video);
         let mimes: Vec<String> = caps.codecs.iter().map(|c| c.mime_type.to_lowercase()).collect();
         assert!(mimes.iter().any(|m| m == "video/h264"), "missing H264 in {mimes:?}");
         assert!(!mimes.iter().any(|m| m == "video/vp8"), "unexpected VP8 in {mimes:?}");
+        assert!(!mimes.iter().any(|m| m == "video/vp9"), "unexpected VP9 in {mimes:?}");
+        assert!(!mimes.iter().any(|m| m == "video/av1"), "unexpected AV1 in {mimes:?}");
+        drop(h264_only);
+
+        let h264_and_vp8 = PeerConnectionFactory::with_options(
+            false,
+            false,
+            &[EncodedVideoCodec::H264, EncodedVideoCodec::VP8],
+        );
+        let caps = h264_and_vp8.get_rtp_receiver_capabilities(crate::MediaType::Video);
+        let mimes: Vec<String> = caps.codecs.iter().map(|c| c.mime_type.to_lowercase()).collect();
+        assert!(mimes.iter().any(|m| m == "video/h264"), "missing H264 in {mimes:?}");
+        assert!(mimes.iter().any(|m| m == "video/vp8"), "missing VP8 in {mimes:?}");
         assert!(!mimes.iter().any(|m| m == "video/vp9"), "unexpected VP9 in {mimes:?}");
         assert!(!mimes.iter().any(|m| m == "video/av1"), "unexpected AV1 in {mimes:?}");
     }

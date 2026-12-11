@@ -36,15 +36,17 @@ pub mod webrtc {
     }
 
     /// Enables passthrough video decoding for native video receivers created by the shared WebRTC
-    /// runtime, delivering raw encoded access units via [`native::NativeBuffer::as_encoded`]
-    /// instead of decoding inside libwebrtc.
+    /// runtime, advertising only `codecs` and delivering raw encoded access units via
+    /// [`native::NativeBuffer::as_encoded`] instead of decoding inside libwebrtc.
     ///
-    /// Call this before [`crate::Room::connect`]. Repeated calls are allowed, but enabling the
-    /// mode after the default WebRTC runtime is active returns
+    /// Call this before [`crate::Room::connect`]. Repeated calls with the same codec set are
+    /// allowed, but changing the codec set after the default WebRTC runtime is active returns
     /// [`WebRtcRuntimeInitializedError`].
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn enable_passthrough_video_decoder() -> Result<(), WebRtcRuntimeInitializedError> {
-        crate::rtc_engine::lk_runtime::LkRuntime::enable_passthrough_video_decoder()
+    pub fn enable_passthrough_video_decoder(
+        codecs: &[libwebrtc::video_frame::EncodedVideoCodec],
+    ) -> Result<(), WebRtcRuntimeInitializedError> {
+        crate::rtc_engine::lk_runtime::LkRuntime::enable_passthrough_video_decoder(codecs)
     }
 }
 

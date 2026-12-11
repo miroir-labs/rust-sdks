@@ -138,6 +138,23 @@ webrtc::Environment CreateEnvironment(bool zero_playout_delay,
       std::make_unique<CompositeFieldTrials>(std::move(views)));
 }
 
+livekit::EncodedVideoCodec to_native_encoded_video_codec(
+    EncodedVideoCodec codec) {
+  switch (codec) {
+    case EncodedVideoCodec::H264:
+      return livekit::EncodedVideoCodec::kH264;
+    case EncodedVideoCodec::H265:
+      return livekit::EncodedVideoCodec::kH265;
+    case EncodedVideoCodec::VP8:
+      return livekit::EncodedVideoCodec::kVP8;
+    case EncodedVideoCodec::VP9:
+      return livekit::EncodedVideoCodec::kVP9;
+    case EncodedVideoCodec::AV1:
+      return livekit::EncodedVideoCodec::kAV1;
+  }
+  return livekit::EncodedVideoCodec::kH264;
+}
+
 }  // namespace
 
 class PeerConnectionObserver;
@@ -155,7 +172,7 @@ PeerConnectionFactory::PeerConnectionFactory(
     std::shared_ptr<RtcRuntime> rtc_runtime,
     bool zero_playout_delay,
     bool enable_warp,
-    bool passthrough_video_decoder)
+    std::vector<livekit::EncodedVideoCodec> passthrough_video_codecs)
     : rtc_runtime_(rtc_runtime),
       env_(CreateEnvironment(zero_playout_delay, enable_warp)) {
   webrtc::PeerConnectionFactoryDependencies dependencies;
@@ -191,7 +208,7 @@ PeerConnectionFactory::PeerConnectionFactory(
       std::move(std::make_unique<livekit_ffi::VideoEncoderFactory>());
   dependencies.video_decoder_factory =
       std::make_unique<livekit_ffi::VideoDecoderFactory>(
-          passthrough_video_decoder);
+          std::move(passthrough_video_codecs));
   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
   dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
@@ -297,13 +314,17 @@ create_peer_connection_factory_with_zero_playout_delay() {
 }
 
 std::shared_ptr<PeerConnectionFactory>
-create_peer_connection_factory_with_options(bool zero_playout_delay,
-                                            bool enable_warp,
-                                            bool passthrough_video_decoder) {
-  return std::make_shared<PeerConnectionFactory>(RtcRuntime::create(),
-                                                 zero_playout_delay,
-                                                 enable_warp,
-                                                 passthrough_video_decoder);
+create_peer_connection_factory_with_options(
+    bool zero_playout_delay,
+    bool enable_warp,
+    rust::Slice<const EncodedVideoCodec> passthrough_video_codecs) {
+  std::vector<livekit::EncodedVideoCodec> codecs;
+  codecs.reserve(passthrough_video_codecs.size());
+  for (EncodedVideoCodec codec : passthrough_video_codecs) {
+    codecs.push_back(to_native_encoded_video_codec(codec));
+  }
+  return std::make_shared<PeerConnectionFactory>(
+      RtcRuntime::create(), zero_playout_delay, enable_warp, std::move(codecs));
 }
 
 }  // namespace livekit_ffi

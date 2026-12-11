@@ -24,6 +24,7 @@
 #include "api/video_codecs/sdp_video_format.h"
 #include "api/video_codecs/video_decoder.h"
 #include "api/video_codecs/video_decoder_factory.h"
+#include "livekit/encoded_video_frame_buffer.h"
 
 #ifdef LIVEKIT_TEST
 #include "rust/cxx.h"
@@ -33,7 +34,8 @@ namespace livekit_ffi {
 
 class PassthroughVideoDecoderFactory : public webrtc::VideoDecoderFactory {
  public:
-  PassthroughVideoDecoderFactory();
+  explicit PassthroughVideoDecoderFactory(
+      std::vector<livekit::EncodedVideoCodec> codecs);
   ~PassthroughVideoDecoderFactory() override = default;
 
   std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override;

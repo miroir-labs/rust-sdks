@@ -50,6 +50,9 @@ pub mod ffi {
         include!("livekit/webrtc.h");
         include!("livekit/peer_connection.h");
         include!("livekit/audio_track.h");
+        include!("livekit/video_frame_buffer.h");
+
+        type EncodedVideoCodec = crate::video_frame_buffer::ffi::EncodedVideoCodec;
 
         type RtcConfiguration = crate::peer_connection::ffi::RtcConfiguration;
         type PeerConnectionState = crate::peer_connection::ffi::PeerConnectionState;
@@ -93,7 +96,7 @@ pub mod ffi {
         fn create_peer_connection_factory_with_options(
             zero_playout_delay: bool,
             enable_warp: bool,
-            passthrough_video_decoder: bool,
+            passthrough_video_codecs: &[EncodedVideoCodec],
         ) -> SharedPtr<PeerConnectionFactory>;
 
         fn zero_playout_delay_enabled(self: &PeerConnectionFactory) -> bool;

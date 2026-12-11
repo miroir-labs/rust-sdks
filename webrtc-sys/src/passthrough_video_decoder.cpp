@@ -16,6 +16,7 @@
 
 #include "livekit/passthrough_video_decoder.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <map>
@@ -25,14 +26,17 @@
 #include <utility>
 #include <vector>
 
+#include <modules/video_coding/codecs/av1/av1_svc_config.h>
 #include "absl/strings/match.h"
 #include "api/make_ref_counted.h"
 #include "api/video/encoded_image.h"
 #include "api/video/video_frame.h"
+#include "api/video_codecs/av1_profile.h"
 #include "api/video_codecs/sdp_video_format.h"
 #include "api/video_codecs/video_decoder.h"
 #include "livekit/encoded_video_frame_buffer.h"
 #include "media/base/media_constants.h"
+#include "modules/video_coding/codecs/vp9/include/vp9.h"
 #include "modules/video_coding/include/video_error_codes.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/time_utils.h"
@@ -58,6 +62,15 @@ using webrtc::VideoFrameType;
 std::optional<EncodedVideoCodec> CodecFromFormat(const SdpVideoFormat& format) {
   if (absl::EqualsIgnoreCase(format.name, webrtc::kH264CodecName)) {
     return EncodedVideoCodec::kH264;
+  }
+  if (absl::EqualsIgnoreCase(format.name, webrtc::kVp8CodecName)) {
+    return EncodedVideoCodec::kVP8;
+  }
+  if (absl::EqualsIgnoreCase(format.name, webrtc::kVp9CodecName)) {
+    return EncodedVideoCodec::kVP9;
+  }
+  if (absl::EqualsIgnoreCase(format.name, webrtc::kAv1CodecName)) {
+    return EncodedVideoCodec::kAV1;
   }
   return std::nullopt;
 }
@@ -179,11 +192,42 @@ class PassthroughVideoDecoder final : public VideoDecoder {
 
 }  // namespace
 
-PassthroughVideoDecoderFactory::PassthroughVideoDecoderFactory() {
-  for (const char* profile :
-       {"42e01f", "42001f", "4d001f", "640c1f", "64001f"}) {
-    supported_formats_.push_back(MakeH264Format(profile, "1"));
-    supported_formats_.push_back(MakeH264Format(profile, "0"));
+PassthroughVideoDecoderFactory::PassthroughVideoDecoderFactory(
+    std::vector<EncodedVideoCodec> codecs) {
+  std::vector<EncodedVideoCodec> seen;
+  for (EncodedVideoCodec codec : codecs) {
+    if (std::find(seen.begin(), seen.end(), codec) != seen.end()) {
+      continue;
+    }
+    seen.push_back(codec);
+
+    switch (codec) {
+      case EncodedVideoCodec::kH264:
+        for (const char* profile :
+             {"42e01f", "42001f", "4d001f", "640c1f", "64001f"}) {
+          supported_formats_.push_back(MakeH264Format(profile, "1"));
+          supported_formats_.push_back(MakeH264Format(profile, "0"));
+        }
+        break;
+      case EncodedVideoCodec::kVP8:
+        supported_formats_.push_back(SdpVideoFormat(webrtc::kVp8CodecName));
+        break;
+      case EncodedVideoCodec::kVP9:
+        for (const SdpVideoFormat& format :
+             webrtc::SupportedVP9DecoderCodecs()) {
+          supported_formats_.push_back(format);
+        }
+        break;
+      case EncodedVideoCodec::kAV1:
+        supported_formats_.push_back(SdpVideoFormat(
+            SdpVideoFormat::AV1Profile0(),
+            webrtc::LibaomAv1EncoderSupportedScalabilityModes()));
+        break;
+      case EncodedVideoCodec::kH265:
+        RTC_LOG(LS_WARNING)
+            << "PassthroughVideoDecoderFactory: H265 is not advertised";
+        break;
+    }
   }
 }
 
@@ -197,7 +241,9 @@ PassthroughVideoDecoderFactory::QueryCodecSupport(
     const SdpVideoFormat& format,
     bool reference_scaling) const {
   auto codec = CodecFromFormat(format);
-  if (reference_scaling || !codec.has_value() ||
+  if (!codec.has_value() ||
+      (reference_scaling && *codec != EncodedVideoCodec::kVP9 &&
+       *codec != EncodedVideoCodec::kAV1) ||
       !format.IsCodecInList(supported_formats_)) {
     return {/*is_supported=*/false, /*is_power_efficient=*/false};
   }
@@ -243,7 +289,7 @@ class RecordingDecodedCallback final : public DecodedImageCallback {
 
 rust::Vec<uint8_t> passthrough_decoder_for_test(
     rust::Slice<const uint8_t> steps) {
-  PassthroughVideoDecoderFactory factory;
+  PassthroughVideoDecoderFactory factory({EncodedVideoCodec::kH264});
   auto decoder =
       factory.Create(webrtc::CreateEnvironment(), SdpVideoFormat("H264"));
   VideoDecoder::Settings settings;

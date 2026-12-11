@@ -70,13 +70,15 @@ bool IsInternalH264DecoderAvailable() {
 }
 }  // namespace
 
-VideoDecoderFactory::VideoDecoderFactory(bool passthrough_video_decoder)
-    : passthrough_video_decoder_(passthrough_video_decoder),
+VideoDecoderFactory::VideoDecoderFactory(
+    std::vector<livekit::EncodedVideoCodec> passthrough_video_codecs)
+    : passthrough_video_decoder_(!passthrough_video_codecs.empty()),
       internal_h264_decoder_works_(
-          passthrough_video_decoder ? false
-                                    : IsInternalH264DecoderAvailable()) {
+          passthrough_video_decoder_ ? false
+                                     : IsInternalH264DecoderAvailable()) {
   if (passthrough_video_decoder_) {
-    factories_.push_back(std::make_unique<PassthroughVideoDecoderFactory>());
+    factories_.push_back(std::make_unique<PassthroughVideoDecoderFactory>(
+        std::move(passthrough_video_codecs)));
     return;
   }
 

@@ -74,13 +74,15 @@ impl PeerConnectionFactory {
     pub fn with_options(
         zero_playout_delay: bool,
         enable_warp: bool,
-        passthrough_video_decoder: bool,
+        passthrough_video_codecs: &[crate::video_frame::EncodedVideoCodec],
     ) -> Self {
         ensure_log_sink();
+        let sys_codecs: Vec<webrtc_sys::video_frame_buffer::ffi::EncodedVideoCodec> =
+            passthrough_video_codecs.iter().copied().map(Into::into).collect();
         let sys_handle = sys_pcf::ffi::create_peer_connection_factory_with_options(
             zero_playout_delay,
             enable_warp,
-            passthrough_video_decoder,
+            &sys_codecs,
         );
         Self { sys_handle }
     }
