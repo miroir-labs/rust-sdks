@@ -110,6 +110,19 @@ void VideoTrack::set_content_hint(ContentHint hint) const {
       static_cast<webrtc::VideoTrackInterface::ContentHint>(hint));
 }
 
+void VideoTrack::request_keyframe() const {
+  auto* source = track()->GetSource();
+  if (!source) {
+    return;
+  }
+  if (rtc_runtime_->worker_thread()->IsCurrent()) {
+    source->GenerateKeyFrame();
+  } else {
+    rtc_runtime_->worker_thread()->BlockingCall(
+        [source]() { source->GenerateKeyFrame(); });
+  }
+}
+
 NativeVideoSink::NativeVideoSink(rust::Box<VideoSinkWrapper> observer)
     : observer_(std::move(observer)) {}
 
