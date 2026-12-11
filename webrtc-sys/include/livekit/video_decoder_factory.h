@@ -23,7 +23,7 @@
 namespace livekit_ffi {
 class VideoDecoderFactory : public webrtc::VideoDecoderFactory {
  public:
-  VideoDecoderFactory();
+  explicit VideoDecoderFactory(bool passthrough_video_decoder = false);
 
   std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override;
 
@@ -35,6 +35,7 @@ class VideoDecoderFactory : public webrtc::VideoDecoderFactory {
 
  private:
   std::vector<std::unique_ptr<webrtc::VideoDecoderFactory>> factories_;
+  const bool passthrough_video_decoder_;
   const bool internal_h264_decoder_works_;
 };
 }  // namespace livekit_ffi

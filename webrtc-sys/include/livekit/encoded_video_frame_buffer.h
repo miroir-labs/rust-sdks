@@ -17,9 +17,11 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 
 #include "api/video/encoded_image.h"
 #include "api/video/video_frame_buffer.h"
@@ -69,9 +71,10 @@ class EncodedVideoFrameBuffer : public webrtc::VideoFrameBuffer {
       int height,
       EncodedVideoCodec codec,
       EncodedFrameType frame_type,
-      webrtc::scoped_refptr<webrtc::EncodedImageBuffer> payload,
+      webrtc::scoped_refptr<webrtc::EncodedImageBufferInterface> payload,
       std::shared_ptr<std::atomic<bool>> keyframe_request_flag = nullptr,
-      std::shared_ptr<EncodedRateControlState> rate_control_state = nullptr);
+      std::shared_ptr<EncodedRateControlState> rate_control_state = nullptr,
+      std::optional<size_t> payload_size = std::nullopt);
   ~EncodedVideoFrameBuffer() override = default;
 
   Type type() const override;
@@ -89,13 +92,16 @@ class EncodedVideoFrameBuffer : public webrtc::VideoFrameBuffer {
   EncodedVideoCodec codec() const { return codec_; }
   EncodedFrameType frame_type() const { return frame_type_; }
 
-  // The encoded access unit. Shared with the pass-through encoder so the
-  // payload is not copied again on the send path.
-  webrtc::scoped_refptr<webrtc::EncodedImageBuffer> encoded_data() const {
+  // The encoded access unit. Shared with the pass-through encoder/decoder so
+  // the payload is not copied again on the send or receive path.
+  webrtc::scoped_refptr<webrtc::EncodedImageBufferInterface> encoded_data()
+      const {
     return payload_;
   }
-  const uint8_t* payload_data() const { return payload_->data(); }
-  size_t payload_size() const { return payload_->size(); }
+  const uint8_t* payload_data() const {
+    return payload_ ? payload_->data() : nullptr;
+  }
+  size_t payload_size() const { return payload_size_; }
 
   // Identifies the source that delivered this frame.
   const void* stream_id() const { return stream_id_; }
@@ -122,7 +128,8 @@ class EncodedVideoFrameBuffer : public webrtc::VideoFrameBuffer {
   int height_;
   EncodedVideoCodec codec_;
   EncodedFrameType frame_type_;
-  webrtc::scoped_refptr<webrtc::EncodedImageBuffer> payload_;
+  webrtc::scoped_refptr<webrtc::EncodedImageBufferInterface> payload_;
+  size_t payload_size_;
   std::shared_ptr<std::atomic<bool>> keyframe_request_flag_;
   std::shared_ptr<EncodedRateControlState> rate_control_state_;
   const void* stream_id_ = nullptr;

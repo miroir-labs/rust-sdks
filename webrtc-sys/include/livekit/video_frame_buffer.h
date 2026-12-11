@@ -18,6 +18,8 @@
 
 #include <memory>
 
+#include "rust/cxx.h"
+
 #include "api/video/i420_buffer.h"
 #include "api/video/i422_buffer.h"
 #include "api/video/i444_buffer.h"
@@ -225,6 +227,13 @@ PlatformImageBuffer* native_buffer_to_platform_image_buffer(const std::unique_pt
 
 std::unique_ptr<VideoFrameBuffer> new_native_buffer_from_dmabuf(int dmabuf_fd, int width, int height, int pixel_format);
 int native_buffer_to_dmabuf_fd(const std::unique_ptr<VideoFrameBuffer> &);
+
+EncodedBufferInfo native_buffer_encoded_info(
+    const std::unique_ptr<VideoFrameBuffer>& buffer);
+rust::Slice<const uint8_t> native_buffer_encoded_data(
+    const std::unique_ptr<VideoFrameBuffer>& buffer);
+void native_buffer_request_keyframe(
+    const std::unique_ptr<VideoFrameBuffer>& buffer);
 
 static const VideoFrameBuffer* yuv_to_vfb(const PlanarYuvBuffer* yuv) {
   return yuv;

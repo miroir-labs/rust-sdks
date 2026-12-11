@@ -28,6 +28,31 @@ pub mod ffi {
         NV12,
     }
 
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum EncodedVideoCodec {
+        H264,
+        H265,
+        VP8,
+        VP9,
+        AV1,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum EncodedFrameType {
+        Key,
+        Delta,
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    pub struct EncodedBufferInfo {
+        pub is_encoded: bool,
+        pub codec: EncodedVideoCodec,
+        pub frame_type: EncodedFrameType,
+        pub sequence_number: u64,
+    }
+
     unsafe extern "C++" {
         include!("livekit/video_frame_buffer.h");
 
@@ -176,6 +201,10 @@ pub mod ffi {
         /// Returns the DMA-BUF fd backing this buffer, or `-1` if this buffer
         /// is not DMA-BUF backed.
         fn native_buffer_to_dmabuf_fd(buffer: &UniquePtr<VideoFrameBuffer>) -> i32;
+
+        fn native_buffer_encoded_info(buffer: &UniquePtr<VideoFrameBuffer>) -> EncodedBufferInfo;
+        fn native_buffer_encoded_data(buffer: &UniquePtr<VideoFrameBuffer>) -> &[u8];
+        fn native_buffer_request_keyframe(buffer: &UniquePtr<VideoFrameBuffer>);
 
         unsafe fn yuv_to_vfb(yuv: *const PlanarYuvBuffer) -> *const VideoFrameBuffer;
         unsafe fn biyuv_to_vfb(yuv: *const BiplanarYuvBuffer) -> *const VideoFrameBuffer;

@@ -21,6 +21,7 @@
 #include "api/video_codecs/av1_profile.h"
 #include "api/video_codecs/sdp_video_format.h"
 #include "livekit/objc_video_factory.h"
+#include "livekit/passthrough_video_decoder.h"
 #include "media/base/media_constants.h"
 #include "modules/video_coding/codecs/h264/include/h264.h"
 #include "modules/video_coding/codecs/vp8/include/vp8.h"
@@ -69,8 +70,16 @@ bool IsInternalH264DecoderAvailable() {
 }
 }  // namespace
 
-VideoDecoderFactory::VideoDecoderFactory()
-    : internal_h264_decoder_works_(IsInternalH264DecoderAvailable()) {
+VideoDecoderFactory::VideoDecoderFactory(bool passthrough_video_decoder)
+    : passthrough_video_decoder_(passthrough_video_decoder),
+      internal_h264_decoder_works_(
+          passthrough_video_decoder ? false
+                                    : IsInternalH264DecoderAvailable()) {
+  if (passthrough_video_decoder_) {
+    factories_.push_back(std::make_unique<PassthroughVideoDecoderFactory>());
+    return;
+  }
+
 #ifdef __APPLE__
   factories_.push_back(livekit_ffi::CreateObjCVideoDecoderFactory());
 #endif
@@ -101,6 +110,10 @@ std::vector<webrtc::SdpVideoFormat> VideoDecoderFactory::GetSupportedFormats()
                    supported_formats.end());
   }
 
+  if (passthrough_video_decoder_) {
+    return formats;
+  }
+
   formats.push_back(webrtc::SdpVideoFormat(webrtc::kVp8CodecName));
   for (const webrtc::SdpVideoFormat& format :
        webrtc::SupportedVP9DecoderCodecs())
@@ -121,6 +134,10 @@ std::vector<webrtc::SdpVideoFormat> VideoDecoderFactory::GetSupportedFormats()
 VideoDecoderFactory::CodecSupport VideoDecoderFactory::QueryCodecSupport(
     const webrtc::SdpVideoFormat& format,
     bool reference_scaling) const {
+  if (passthrough_video_decoder_) {
+    return factories_.front()->QueryCodecSupport(format, reference_scaling);
+  }
+
   if (reference_scaling) {
     webrtc::VideoCodecType codec =
         webrtc::PayloadStringToCodecType(format.name);
@@ -162,6 +179,11 @@ std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
           return factory->Create(env, adjusted);
       }
     }
+  }
+
+  if (passthrough_video_decoder_) {
+    RTC_LOG(LS_ERROR) << "No PassthroughVideoDecoder found for " << format.name;
+    return nullptr;
   }
 
   if (absl::EqualsIgnoreCase(format.name, webrtc::kVp8CodecName))

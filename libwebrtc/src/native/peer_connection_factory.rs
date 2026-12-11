@@ -71,11 +71,16 @@ impl PeerConnectionFactory {
     /// `enable_warp` enables WARP (SPED via the WebRTC-IceHandshakeDtls field
     /// trial; SNAP is carried on the RtcConfiguration, not a field trial). The
     /// two are independent and may be combined.
-    pub fn with_options(zero_playout_delay: bool, enable_warp: bool) -> Self {
+    pub fn with_options(
+        zero_playout_delay: bool,
+        enable_warp: bool,
+        passthrough_video_decoder: bool,
+    ) -> Self {
         ensure_log_sink();
         let sys_handle = sys_pcf::ffi::create_peer_connection_factory_with_options(
             zero_playout_delay,
             enable_warp,
+            passthrough_video_decoder,
         );
         Self { sys_handle }
     }

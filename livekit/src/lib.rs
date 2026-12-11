@@ -34,6 +34,18 @@ pub mod webrtc {
     pub fn enable_zero_playout_delay() -> Result<(), WebRtcRuntimeInitializedError> {
         crate::rtc_engine::lk_runtime::LkRuntime::enable_zero_playout_delay()
     }
+
+    /// Enables passthrough video decoding for native video receivers created by the shared WebRTC
+    /// runtime, delivering raw encoded access units via [`native::NativeBuffer::as_encoded`]
+    /// instead of decoding inside libwebrtc.
+    ///
+    /// Call this before [`crate::Room::connect`]. Repeated calls are allowed, but enabling the
+    /// mode after the default WebRTC runtime is active returns
+    /// [`WebRtcRuntimeInitializedError`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn enable_passthrough_video_decoder() -> Result<(), WebRtcRuntimeInitializedError> {
+        crate::rtc_engine::lk_runtime::LkRuntime::enable_passthrough_video_decoder()
+    }
 }
 
 pub use room::*;

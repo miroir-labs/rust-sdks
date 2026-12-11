@@ -190,6 +190,22 @@ impl NativeBuffer {
         (fd >= 0).then_some(fd)
     }
 
+    pub fn encoded_info(&self) -> Option<(vf::EncodedVideoCodec, vf::EncodedFrameType, u64)> {
+        let info = vfb_sys::ffi::native_buffer_encoded_info(&self.sys_handle);
+        if !info.is_encoded {
+            return None;
+        }
+        Some((info.codec.try_into().ok()?, info.frame_type.try_into().ok()?, info.sequence_number))
+    }
+
+    pub fn encoded_data(&self) -> &[u8] {
+        vfb_sys::ffi::native_buffer_encoded_data(&self.sys_handle)
+    }
+
+    pub fn request_keyframe(&self) {
+        vfb_sys::ffi::native_buffer_request_keyframe(&self.sys_handle);
+    }
+
     pub fn sys_handle(&self) -> &vfb_sys::ffi::VideoFrameBuffer {
         &self.sys_handle
     }

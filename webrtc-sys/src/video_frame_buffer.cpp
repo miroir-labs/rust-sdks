@@ -18,6 +18,7 @@
 
 #include "api/make_ref_counted.h"
 #include "livekit/dmabuf_video_frame_buffer.h"
+#include "livekit/encoded_video_frame_buffer.h"
 
 namespace livekit_ffi {
 
@@ -375,6 +376,69 @@ int native_buffer_to_dmabuf_fd(
   auto* dmabuf =
       livekit::DmaBufVideoFrameBuffer::FromNative(buffer->get().get());
   return dmabuf ? dmabuf->dmabuf_fd() : -1;
+}
+
+EncodedBufferInfo native_buffer_encoded_info(
+    const std::unique_ptr<VideoFrameBuffer>& buffer) {
+  EncodedBufferInfo info{false, EncodedVideoCodec::H264,
+                         EncodedFrameType::Delta, 0};
+  if (!buffer) {
+    return info;
+  }
+  auto* encoded =
+      livekit::EncodedVideoFrameBuffer::FromNative(buffer->get().get());
+  if (!encoded) {
+    return info;
+  }
+  info.is_encoded = true;
+  switch (encoded->codec()) {
+    case livekit::EncodedVideoCodec::kH264:
+      info.codec = EncodedVideoCodec::H264;
+      break;
+    case livekit::EncodedVideoCodec::kH265:
+      info.codec = EncodedVideoCodec::H265;
+      break;
+    case livekit::EncodedVideoCodec::kVP8:
+      info.codec = EncodedVideoCodec::VP8;
+      break;
+    case livekit::EncodedVideoCodec::kVP9:
+      info.codec = EncodedVideoCodec::VP9;
+      break;
+    case livekit::EncodedVideoCodec::kAV1:
+      info.codec = EncodedVideoCodec::AV1;
+      break;
+  }
+  info.frame_type = encoded->frame_type() == livekit::EncodedFrameType::kKey
+                        ? EncodedFrameType::Key
+                        : EncodedFrameType::Delta;
+  info.sequence_number = encoded->sequence_number();
+  return info;
+}
+
+rust::Slice<const uint8_t> native_buffer_encoded_data(
+    const std::unique_ptr<VideoFrameBuffer>& buffer) {
+  if (!buffer) {
+    return {};
+  }
+  auto* encoded =
+      livekit::EncodedVideoFrameBuffer::FromNative(buffer->get().get());
+  if (!encoded || !encoded->payload_data() || encoded->payload_size() == 0) {
+    return {};
+  }
+  return rust::Slice<const uint8_t>(encoded->payload_data(),
+                                    encoded->payload_size());
+}
+
+void native_buffer_request_keyframe(
+    const std::unique_ptr<VideoFrameBuffer>& buffer) {
+  if (!buffer) {
+    return;
+  }
+  auto* encoded =
+      livekit::EncodedVideoFrameBuffer::FromNative(buffer->get().get());
+  if (encoded) {
+    encoded->request_keyframe();
+  }
 }
 
 #ifndef __APPLE__

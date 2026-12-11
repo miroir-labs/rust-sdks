@@ -313,7 +313,9 @@ class PassthroughVideoEncoder final : public VideoEncoder {
     encoded_image.timing_.flags = webrtc::VideoSendTiming::kInvalid;
     encoded_image._frameType = FrameTypeFromBuffer(encoded_buffer->frame_type());
     encoded_image.SetColorSpace(frame.color_space());
-    const size_t encoded_size = encoded_data->size();
+    const size_t encoded_size =
+        IsAv1Codec(codec_type_) ? encoded_data->size()
+                                : encoded_buffer->payload_size();
     encoded_image.SetEncodedData(std::move(encoded_data));
     encoded_image.set_size(encoded_size);
     encoded_image.qp_ = -1;

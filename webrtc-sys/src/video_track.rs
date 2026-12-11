@@ -50,23 +50,6 @@ pub mod ffi {
         pub user_data: Vec<u8>,
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    #[repr(i32)]
-    pub enum EncodedVideoCodec {
-        H264,
-        H265,
-        VP8,
-        VP9,
-        AV1,
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    #[repr(i32)]
-    pub enum EncodedFrameType {
-        Key,
-        Delta,
-    }
-
     #[derive(Debug)]
     pub struct EncodedVideoFrameData {
         pub codec: EncodedVideoCodec,
@@ -83,10 +66,13 @@ pub mod ffi {
 
     extern "C++" {
         include!("livekit/video_frame.h");
+        include!("livekit/video_frame_buffer.h");
         include!("livekit/media_stream_track.h");
 
         type VideoFrame = crate::video_frame::ffi::VideoFrame;
         type MediaStreamTrack = crate::media_stream_track::ffi::MediaStreamTrack;
+        type EncodedVideoCodec = crate::video_frame_buffer::ffi::EncodedVideoCodec;
+        type EncodedFrameType = crate::video_frame_buffer::ffi::EncodedFrameType;
     }
 
     extern "C++" {
@@ -192,6 +178,10 @@ mod tests {
 
             fn passthrough_chain_guard_for_test(frames: &[u8]) -> Vec<u8>;
 
+            include!("livekit/passthrough_video_decoder.h");
+
+            fn passthrough_decoder_for_test(steps: &[u8]) -> Vec<u8>;
+
             include!("livekit/video_track.h");
 
             fn encoded_capture_order_for_test(threads: u32, frames_per_thread: u32) -> Vec<u64>;
@@ -228,5 +218,40 @@ mod tests {
     fn concurrent_encoded_captures_are_numbered_in_delivery_order() {
         let order = ffi_tests::encoded_capture_order_for_test(8, 500);
         assert_eq!(order, (0..4000).collect::<Vec<u64>>());
+    }
+
+    // Steps and result bits mirrored from passthrough_video_decoder.h.
+    const DEC_KEY: u8 = 0;
+    const DEC_DELTA: u8 = 1;
+    const DEC_MISSING_DELTA: u8 = 2;
+    const DEC_REQUEST_KEY: u8 = 3;
+    const DEC_EMITTED: u8 = 1;
+    const DEC_KEY_REQUESTED: u8 = 2;
+    const DEC_PAYLOAD_MATCHED: u8 = 4;
+
+    #[test]
+    fn passthrough_decoder_gates_keyframes_and_forwards_requests() {
+        let results = ffi_tests::passthrough_decoder_for_test(&[
+            DEC_DELTA,
+            DEC_KEY,
+            DEC_DELTA,
+            DEC_REQUEST_KEY,
+            DEC_DELTA,
+            DEC_MISSING_DELTA,
+            DEC_DELTA,
+            DEC_KEY,
+        ]);
+        assert_eq!(
+            results,
+            [
+                DEC_KEY_REQUESTED,
+                DEC_EMITTED | DEC_PAYLOAD_MATCHED,
+                DEC_EMITTED | DEC_PAYLOAD_MATCHED,
+                DEC_EMITTED | DEC_PAYLOAD_MATCHED | DEC_KEY_REQUESTED,
+                DEC_KEY_REQUESTED,
+                DEC_KEY_REQUESTED,
+                DEC_EMITTED | DEC_PAYLOAD_MATCHED,
+            ]
+        );
     }
 }

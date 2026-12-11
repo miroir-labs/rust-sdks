@@ -127,11 +127,44 @@ impl From<EncodedVideoCodec> for webrtc_sys::video_track::ffi::EncodedVideoCodec
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+impl TryFrom<webrtc_sys::video_frame_buffer::ffi::EncodedVideoCodec> for EncodedVideoCodec {
+    type Error = ();
+
+    fn try_from(
+        value: webrtc_sys::video_frame_buffer::ffi::EncodedVideoCodec,
+    ) -> Result<Self, Self::Error> {
+        match value {
+            webrtc_sys::video_frame_buffer::ffi::EncodedVideoCodec::H264 => Ok(Self::H264),
+            webrtc_sys::video_frame_buffer::ffi::EncodedVideoCodec::H265 => Ok(Self::H265),
+            webrtc_sys::video_frame_buffer::ffi::EncodedVideoCodec::VP8 => Ok(Self::VP8),
+            webrtc_sys::video_frame_buffer::ffi::EncodedVideoCodec::VP9 => Ok(Self::VP9),
+            webrtc_sys::video_frame_buffer::ffi::EncodedVideoCodec::AV1 => Ok(Self::AV1),
+            _ => Err(()),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl From<EncodedFrameType> for webrtc_sys::video_track::ffi::EncodedFrameType {
     fn from(value: EncodedFrameType) -> Self {
         match value {
             EncodedFrameType::Key => Self::Key,
             EncodedFrameType::Delta => Self::Delta,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl TryFrom<webrtc_sys::video_frame_buffer::ffi::EncodedFrameType> for EncodedFrameType {
+    type Error = ();
+
+    fn try_from(
+        value: webrtc_sys::video_frame_buffer::ffi::EncodedFrameType,
+    ) -> Result<Self, Self::Error> {
+        match value {
+            webrtc_sys::video_frame_buffer::ffi::EncodedFrameType::Key => Ok(Self::Key),
+            webrtc_sys::video_frame_buffer::ffi::EncodedFrameType::Delta => Ok(Self::Delta),
+            _ => Err(()),
         }
     }
 }
@@ -567,7 +600,10 @@ impl NV12Buffer {
 pub mod native {
     use std::fmt::Debug;
 
-    use super::{vf_imp, I420Buffer, VideoBuffer, VideoBufferType, VideoFormatType};
+    use super::{
+        vf_imp, EncodedFrameType, EncodedVideoCodec, I420Buffer, VideoBuffer, VideoBufferType,
+        VideoFormatType,
+    };
     #[cfg(target_os = "linux")]
     use crate::video_source::VideoResolution;
 
@@ -633,6 +669,46 @@ pub mod native {
         #[cfg(target_os = "linux")]
         pub fn get_dmabuf_fd(&self) -> Option<DmaBufFileDescriptor> {
             self.handle.get_dmabuf_fd()
+        }
+
+        /// Returns a borrowed view of an encoded access unit emitted by the
+        /// passthrough video decoder, or `None` if this buffer is not encoded.
+        pub fn as_encoded(&self) -> Option<EncodedBuffer<'_>> {
+            let (codec, frame_type, sequence_number) = self.handle.encoded_info()?;
+            Some(EncodedBuffer { buffer: self, codec, frame_type, sequence_number })
+        }
+    }
+
+    /// Borrowed view of an encoded video access unit carried in a [`NativeBuffer`].
+    #[derive(Debug)]
+    pub struct EncodedBuffer<'a> {
+        buffer: &'a NativeBuffer,
+        codec: EncodedVideoCodec,
+        frame_type: EncodedFrameType,
+        sequence_number: u64,
+    }
+
+    impl<'a> EncodedBuffer<'a> {
+        pub fn codec(&self) -> EncodedVideoCodec {
+            self.codec
+        }
+
+        pub fn frame_type(&self) -> EncodedFrameType {
+            self.frame_type
+        }
+
+        pub fn sequence_number(&self) -> u64 {
+            self.sequence_number
+        }
+
+        pub fn data(&self) -> &'a [u8] {
+            self.buffer.handle.encoded_data()
+        }
+
+        /// Signals the passthrough decoder to request a keyframe (RTCP PLI)
+        /// from the sender on the next received frame.
+        pub fn request_keyframe(&self) {
+            self.buffer.handle.request_keyframe();
         }
     }
 
