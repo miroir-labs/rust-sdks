@@ -1950,7 +1950,11 @@ impl SessionInner {
                     detail: DataChannelEventDetail::BufferedAmountChange(sent),
                 };
                 if let Err(err) = self.dc_emitter.send(ev) {
-                    log::error!("failed to send dc_event buffer_amount_change: {:?}", err);
+                    if self.closed.load(Ordering::Acquire) {
+                        log::debug!("dropping dc_event buffer_amount_change during close: {:?}", err);
+                    } else {
+                        log::error!("failed to send dc_event buffer_amount_change: {:?}", err);
+                    }
                 }
             }
         }
