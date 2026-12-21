@@ -19,7 +19,7 @@ use std::{
     future::Future,
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
-        Arc,
+        Arc, Weak,
     },
     time::{Duration, Instant},
 };
@@ -99,6 +99,12 @@ const NEGOTIATED_LOSSY_DC_ID: i32 = 101;
 const NEGOTIATED_DATA_TRACK_DC_ID: i32 = 102;
 pub const DATA_TRACK_DC_LABEL: &str = "_data_track";
 pub const RELIABLE_RECEIVED_STATE_TTL: Duration = Duration::from_secs(30);
+/// How long to wait before reporting a publisher data channel close as unexpected. The server
+/// closes the channels from the remote side as it tears a session down, and that close can be
+/// observed before the `Leave` explaining it has been read off the signalling socket -- the two
+/// travel over different transports and are not ordered against each other. Waiting lets the
+/// teardown the close belongs to arrive first.
+pub const DATA_CHANNEL_CLOSE_GRACE_PERIOD: Duration = Duration::from_secs(1);
 pub const PUBLISHER_NEGOTIATION_FREQUENCY: Duration = Duration::from_millis(150);
 pub const INITIAL_BUFFERED_AMOUNT_LOW_THRESHOLD: u64 = 2 * 1024 * 1024;
 
@@ -756,26 +762,20 @@ impl RtcSession {
             pc_state_notify: Notify::new(),
         });
 
-        // Log when a publisher data channel closes without the engine or peer
-        // connection tearing it down
+        // Report when a publisher data channel closes without the engine or peer connection
+        // tearing it down. The callback times the close and hands it off, as the other WebRTC
+        // callbacks do; `dc_close_task` decides whether anything explains it.
+        let (dc_close_tx, dc_close_rx) = mpsc::unbounded_channel();
         for (dc, label) in [
             (&inner.reliable_dc, RELIABLE_DC_LABEL),
             (&inner.lossy_dc, LOSSY_DC_LABEL),
             (&inner.data_track_dc, DATA_TRACK_DC_LABEL),
         ] {
-            let weak_inner = Arc::downgrade(&inner);
+            let dc_close_tx = dc_close_tx.clone();
             dc.on_state_change(Some(Box::new(move |state| {
-                if state != DataChannelState::Closed {
-                    return;
-                }
-                let Some(inner) = weak_inner.upgrade() else {
-                    return;
-                };
-                if !inner.closed.load(Ordering::Acquire)
-                    && !inner.disconnecting.load(Ordering::Acquire)
-                    && inner.publisher_pc.is_connected()
-                {
-                    log::error!("publisher data channel '{}' closed unexpectedly", label);
+                if state == DataChannelState::Closed {
+                    log::debug!("publisher data channel '{}' state: closed", label);
+                    let _ = dc_close_tx.send((label, Instant::now()));
                 }
             })));
         }
@@ -801,6 +801,13 @@ impl RtcSession {
         let rtc_task = tokio::spawn(inner.clone().rtc_session_task(rtc_events, close_rx.clone()));
         let dc_task = tokio::spawn(inner.clone().data_channel_task(dc_events, close_rx.clone()));
         let dt_sender_task = tokio::spawn(dt_sender.run());
+        // Not tracked in `SessionHandle`: nothing depends on it finishing, it holds only a
+        // `Weak`, and it stops itself on `close_rx`.
+        tokio::spawn(SessionInner::dc_close_task(
+            Arc::downgrade(&inner),
+            dc_close_rx,
+            close_rx.clone(),
+        ));
 
         let handle = Mutex::new(Some(SessionHandle {
             close_tx,
@@ -1488,6 +1495,42 @@ impl SessionInner {
         }
 
         log::debug!("closing data_channel_task");
+    }
+
+    /// Reports a publisher data channel that closed with nothing to explain it.
+    ///
+    /// Three things explain a close: a local [`RtcSession::close`], a server
+    /// `Leave{Disconnect}`, and a publisher peer connection that already went down. None of
+    /// them is ordered against the close itself, which arrives over SCTP, so each close is
+    /// judged after its own grace period rather than when the state change fires. The
+    /// deadline runs from when the channel closed, not from when this task reaches it, so a
+    /// close queued behind another is not granted extra grace.
+    ///
+    /// Shutdown ends the task wherever it has got to, rather than the caller stopping it:
+    /// `close()` signals `close_tx` and then waits on the other session tasks for as long as
+    /// they take, and `closed` is not set until after that. Anything pending here belongs to
+    /// the shutdown that is already underway, and reporting it would be noise.
+    async fn dc_close_task(
+        inner: Weak<SessionInner>,
+        mut dc_close_rx: mpsc::UnboundedReceiver<(&'static str, Instant)>,
+        mut close_rx: watch::Receiver<bool>,
+    ) {
+        while let Some((label, closed_at)) = dc_close_rx.recv().await {
+            let deadline = closed_at + DATA_CHANNEL_CLOSE_GRACE_PERIOD;
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline.into()) => {},
+                _ = close_rx.changed() => return,
+            }
+            let Some(inner) = inner.upgrade() else {
+                return;
+            };
+            if !inner.closed.load(Ordering::Acquire)
+                && !inner.disconnecting.load(Ordering::Acquire)
+                && inner.publisher_pc.is_connected()
+            {
+                log::error!("publisher data channel '{}' closed unexpectedly", label);
+            }
+        }
     }
 
     fn _send_until_threshold(
