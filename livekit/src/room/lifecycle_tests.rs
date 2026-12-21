@@ -14,23 +14,26 @@
 
 use super::*;
 use libwebrtc::{
-    prelude::{RtcVideoSource, VideoResolution},
+    audio_source::{native::NativeAudioSource, AudioSourceOptions},
+    prelude::{RtcAudioSource, RtcVideoSource, VideoResolution},
     video_source::native::NativeVideoSource,
 };
 use livekit_token::{AccessToken, VideoGrants};
+use std::sync::Once;
 
 /// Connects a single room so synthetic peers have no background server updates.
 async fn test_room() -> (Room, mpsc::UnboundedReceiver<RoomEvent>) {
+    let room_name = format!("lifecycle_{}", libwebrtc::native::create_random_uuid());
+    connect_room(&room_name, "local").await
+}
+
+async fn connect_room(room: &str, identity: &str) -> (Room, mpsc::UnboundedReceiver<RoomEvent>) {
     let key = std::env::var("LIVEKIT_API_KEY").unwrap_or_else(|_| "devkey".into());
     let secret = std::env::var("LIVEKIT_API_SECRET").unwrap_or_else(|_| "secret".into());
     let url = std::env::var("LIVEKIT_URL").unwrap_or_else(|_| "http://localhost:7880".into());
     let token = AccessToken::with_api_key(&key, &secret)
-        .with_grants(VideoGrants {
-            room_join: true,
-            room: format!("lifecycle_{}", libwebrtc::native::create_random_uuid()),
-            ..Default::default()
-        })
-        .with_identity("local")
+        .with_grants(VideoGrants { room_join: true, room: room.to_string(), ..Default::default() })
+        .with_identity(identity)
         .to_jwt()
         .unwrap();
     Room::connect(&url, &token, RoomOptions::default()).await.unwrap()
@@ -181,4 +184,94 @@ async fn reconnect_claim_respects_explicit_unpublish() {
         assert_eq!(unpublished.was_unpublished_for_republish(), for_republish);
     }
     room.close().await.unwrap();
+}
+
+struct RoomErrorRecorder;
+
+static ROOM_ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static LOGGER_INIT: Once = Once::new();
+
+impl log::Log for RoomErrorRecorder {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Error && metadata.target() == "livekit::room"
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            ROOM_ERRORS.lock().push(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn install_room_error_recorder() {
+    LOGGER_INIT.call_once(|| {
+        static RECORDER: RoomErrorRecorder = RoomErrorRecorder;
+        let _ = log::set_logger(&RECORDER);
+        log::set_max_level(log::LevelFilter::Error);
+    });
+    ROOM_ERRORS.lock().clear();
+}
+
+/// An in-flight `MediaTrack` arriving after `release_remote_participants()` during `Room::close()`
+/// must not log `received track from an unknown participant` at `ERROR`, while an open room must
+/// still report genuinely unknown participants.
+#[tokio::test]
+async fn media_track_after_remote_map_drain_does_not_log_error() {
+    install_room_error_recorder();
+
+    let room_name = format!("lifecycle_{}", libwebrtc::native::create_random_uuid());
+    let (pub_room, _pub_events) = connect_room(&room_name, "pub").await;
+    let (sub_room, mut sub_events) = connect_room(&room_name, "sub").await;
+
+    let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 1000);
+    let track = LocalAudioTrack::create_audio_track("audio", RtcAudioSource::Native(source));
+    pub_room
+        .local_participant()
+        .publish_track(LocalTrack::Audio(track), TrackPublishOptions::default())
+        .await
+        .unwrap();
+
+    let (subscribed, remote_participant) = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(event) = sub_events.recv().await {
+            if let RoomEvent::TrackSubscribed { track, participant, .. } = event {
+                return (track, participant);
+            }
+        }
+        panic!("room closed before TrackSubscribed");
+    })
+    .await
+    .expect("timed out waiting for TrackSubscribed");
+
+    let transceiver = subscribed.transceiver().expect("subscribed track has transceiver");
+    let receiver = transceiver.receiver();
+    let rtc_track = receiver.track().expect("receiver has track");
+    let stream = receiver.streams().into_iter().next().expect("receiver has stream");
+
+    // While the room is open, receiving a track for an absent participant must still log at ERROR.
+    sub_room.inner.clone().handle_participant_disconnect(remote_participant);
+    ROOM_ERRORS.lock().clear();
+    sub_room.inner.handle_media_track(rtc_track.clone(), stream.clone(), transceiver.clone());
+    assert!(
+        ROOM_ERRORS
+            .lock()
+            .iter()
+            .any(|msg| msg.contains("received track from an unknown participant")),
+        "open room did not log unknown participant error: {:?}",
+        *ROOM_ERRORS.lock()
+    );
+
+    // Model an in-flight MediaTrack delivered after RoomSession::close() drains remote_participants.
+    ROOM_ERRORS.lock().clear();
+    sub_room.inner.release_remote_participants();
+    sub_room.inner.handle_media_track(rtc_track, stream, transceiver);
+    assert!(
+        ROOM_ERRORS.lock().is_empty(),
+        "closing room logged unexpected errors: {:?}",
+        *ROOM_ERRORS.lock()
+    );
+
+    sub_room.close().await.unwrap();
+    pub_room.close().await.unwrap();
 }

@@ -1677,17 +1677,12 @@ impl RoomSession {
             }
         };
 
-        let remote_participant = self
-            .remote_participants
-            .read()
-            .values()
-            .find(|x| &x.sid() == &participant_sid)
-            .cloned();
-
-        if let Some(remote_participant) = remote_participant {
+        if let Some(remote_participant) = self.get_participant_by_sid(&participant_sid) {
             tokio::spawn(async move {
                 remote_participant.add_subscribed_media_track(track_id, track, transceiver).await;
             });
+        } else if self.closing.load(Ordering::Relaxed) {
+            log::debug!("ignoring track for participant {:?}: room is closing", participant_sid);
         } else {
             // The server should send participant updates before sending a new offer, this should
             // happen
